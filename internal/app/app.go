@@ -13,6 +13,7 @@ import (
 	"github.com/jameynakama/whatnow/internal/agent"
 	"github.com/jameynakama/whatnow/internal/cleanup"
 	"github.com/jameynakama/whatnow/internal/integrations"
+	"github.com/jameynakama/whatnow/internal/integrations/forgejo"
 	"github.com/jameynakama/whatnow/internal/integrations/gcal"
 	"github.com/jameynakama/whatnow/internal/integrations/jira"
 	"github.com/jameynakama/whatnow/internal/integrations/linear"
@@ -89,7 +90,7 @@ func Open(o Options) (*App, error) {
 
 	vault := secrets.Local(filepath.Dir(path))
 	clients := settings.Clients{Keys: settings.LocalKeysIn(vault)}
-	pulls := []integrations.Integration{gcal.New(nil), jira.New(nil), linear.NewAt(nil, o.LinearURL), reviewqueue.New(nil)}
+	pulls := []integrations.Integration{gcal.New(nil), jira.New(nil), linear.NewAt(nil, o.LinearURL), forgejo.New(nil), reviewqueue.New(nil)}
 	loc := o.Loc
 	if o.Hosted != nil {
 		sealed := secrets.NewSealed(db, o.Hosted.SealKey)
@@ -97,7 +98,7 @@ func Open(o Options) (*App, error) {
 		// A streamed chat reply can outlast any overall timeout, so the model clients get none.
 		clients = settings.Clients{Keys: settings.SealedKeys(sealed), HTTP: outbound.Client(0)}
 		guarded := outbound.Client(30 * time.Second)
-		pulls = []integrations.Integration{gcal.New(guarded), jira.New(guarded), linear.NewAt(guarded, o.LinearURL)}
+		pulls = []integrations.Integration{gcal.New(guarded), jira.New(guarded), linear.NewAt(guarded, o.LinearURL), forgejo.New(guarded)}
 		loc = SavedLoc(context.Background(), db)
 	}
 	svc := service.New(db, o.Now)
