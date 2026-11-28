@@ -87,8 +87,8 @@ func Open(o Options) (*App, error) {
 		return nil, err
 	}
 
-	clients := settings.Clients{Keys: settings.LocalKeys()}
-	var vault secrets.Store = secrets.Keychain{}
+	vault := secrets.Local(filepath.Dir(path))
+	clients := settings.Clients{Keys: settings.LocalKeysIn(vault)}
 	pulls := []integrations.Integration{gcal.New(nil), jira.New(nil), linear.NewAt(nil, o.LinearURL), reviewqueue.New(nil)}
 	loc := o.Loc
 	if o.Hosted != nil {

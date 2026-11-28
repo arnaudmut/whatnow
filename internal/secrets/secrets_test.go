@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -155,5 +157,78 @@ func TestParseKey(t *testing.T) {
 		if _, err := ParseKey(in); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
+	}
+}
+
+func TestFileRoundTripMissingAndDelete(t *testing.T) {
+	ctx := context.Background()
+	f := NewFile(filepath.Join(t.TempDir(), "whatnow"))
+	if v, err := f.Get(ctx, "nope"); err != nil || v != "" {
+		t.Fatalf("missing name = %q, %v; want empty", v, err)
+	}
+	if err := f.Delete(ctx, "nope"); err != nil {
+		t.Fatalf("delete missing: %v", err)
+	}
+	if err := f.Set(ctx, "a", "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set(ctx, "b", "two"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := NewFile(filepath.Dir(f.Path())).Get(ctx, "a"); v != "one" {
+		t.Fatalf("a = %q after reopen, want one", v)
+	}
+	if err := f.Delete(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := f.Get(ctx, "a"); v != "" {
+		t.Fatalf("a = %q after delete", v)
+	}
+	if v, _ := f.Get(ctx, "b"); v != "two" {
+		t.Fatalf("b = %q, want two", v)
+	}
+}
+
+func TestFileIsPrivate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "whatnow")
+	f := NewFile(dir)
+	if err := f.Set(context.Background(), "a", "one"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{dir: 0o700, f.Path(): 0o600} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %o, want %o", path, got, want)
+		}
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*"))
+	if len(left) != 1 {
+		t.Errorf("directory holds %v, want only the secrets file", left)
+	}
+}
+
+func TestUnavailableKeychainSelectsFile(t *testing.T) {
+	dir := t.TempDir()
+	got := pickLocal(dir, func() error { return errors.New("no secret service") })
+	f, ok := got.(*File)
+	if !ok {
+		t.Fatalf("store = %T, want *File", got)
+	}
+	if f.Path() != filepath.Join(dir, "secrets.json") {
+		t.Errorf("path = %s", f.Path())
+	}
+}
+
+func TestAnsweringKeychainIsKept(t *testing.T) {
+	keyring.MockInit()
+	if got := Local(t.TempDir()); got != (Keychain{}) {
+		t.Errorf("working keychain: store = %T, want Keychain", got)
+	}
+	notFound := func() error { return keyring.ErrNotFound }
+	if got := pickLocal(t.TempDir(), notFound); got != (Keychain{}) {
+		t.Errorf("not-found probe: store = %T, want Keychain", got)
 	}
 }

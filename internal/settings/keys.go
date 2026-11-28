@@ -37,7 +37,12 @@ type Keys struct {
 
 // LocalKeys keeps keys in the OS keychain, falling back to the environment.
 func LocalKeys() Keys {
-	return Keys{store: secrets.Keychain{}, source: KeyFromKeychain, env: true}
+	return LocalKeysIn(secrets.Keychain{})
+}
+
+// LocalKeysIn is LocalKeys over s, which is the keychain or its stand-in file.
+func LocalKeysIn(s secrets.Store) Keys {
+	return Keys{store: s, source: KeyFromKeychain, env: true}
 }
 
 // SealedKeys keeps keys in s alone. The server's environment is never a user's key.

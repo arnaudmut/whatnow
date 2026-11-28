@@ -76,7 +76,8 @@ func jiraCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	return runJira(context.Background(), args, os.Stdin, os.Stdout, filepath.Join(dir, "whatnow"), secrets.Keychain{}, nil)
+	dir = filepath.Join(dir, "whatnow")
+	return runJira(context.Background(), args, os.Stdin, os.Stdout, dir, secrets.Local(dir), nil)
 }
 
 // command splits off the subcommand. With none, or only flags, it's the TUI.
