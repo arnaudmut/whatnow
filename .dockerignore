@@ -1,0 +1,14 @@
+.git
+web/node_modules
+web/build
+web/.svelte-kit
+web/test-results
+web/playwright-report
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+.demo
+.scratch
+dist
+whatnow
+whatnow-e2e
+coverage.out

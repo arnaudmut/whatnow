@@ -87,6 +87,26 @@ cd whatnow
 just install   # builds the web UI and puts whatnow in your GOBIN
 ```
 
+### Container
+
+Run the web UI with Docker on Linux amd64 or arm64.
+
+```sh
+docker run --rm --name whatnow \
+  -p 127.0.0.1:7777:7777 \
+  -v whatnow-data:/data \
+  -e TZ=Europe/Paris \
+  ghcr.io/arnaudmut/whatnow:latest
+```
+
+Open `http://127.0.0.1:7777`. The `/data` volume holds `whatnow.db` and the `secrets.json`
+file used in place of an OS keychain. If you bind-mount a host directory, make it writable by
+UID 65532. Set `TZ` to your local time zone. To use a model key from your environment, pass
+`-e OPENAI_API_KEY` or `-e ANTHROPIC_API_KEY`. The server uses it when no key is saved for that provider.
+
+The server accepts requests with a loopback `Host` or a host you add under *Remote access* in
+settings. Add your reverse proxy's hostname there before accessing whatnow through it.
+
 ## Models
 
 whatnow works with Anthropic (the default) or any OpenAI-compatible API, such as OpenAI,
