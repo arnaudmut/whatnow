@@ -202,6 +202,26 @@ func TestOpenHostedLeavesOutReviewQueue(t *testing.T) {
 	}
 }
 
+func TestOpenOffersGitHubAfterForgejoInBothModes(t *testing.T) {
+	keyring.MockInit()
+	hosted := openHosted(t, filepath.Join(t.TempDir(), "h.db"), "")
+	local := open(t, filepath.Join(t.TempDir(), "l.db"))
+	for name, a := range map[string]*app.App{"hosted": hosted, "local": local} {
+		views, err := a.Integrations.Views(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(views, func(v integrations.View) bool { return v.ID == "github" })
+		if i < 0 || i == 0 || views[i-1].ID != "forgejo" {
+			ids := make([]string, len(views))
+			for j, v := range views {
+				ids[j] = v.ID
+			}
+			t.Errorf("%s app doesn't offer github right after forgejo: %v", name, ids)
+		}
+	}
+}
+
 func TestOpenHostedSealsKeys(t *testing.T) {
 	a := openHosted(t, filepath.Join(t.TempDir(), "u.db"), "")
 	ctx := context.Background()

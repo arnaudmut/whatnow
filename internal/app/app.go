@@ -15,6 +15,7 @@ import (
 	"github.com/jameynakama/whatnow/internal/integrations"
 	"github.com/jameynakama/whatnow/internal/integrations/forgejo"
 	"github.com/jameynakama/whatnow/internal/integrations/gcal"
+	"github.com/jameynakama/whatnow/internal/integrations/github"
 	"github.com/jameynakama/whatnow/internal/integrations/jira"
 	"github.com/jameynakama/whatnow/internal/integrations/linear"
 	"github.com/jameynakama/whatnow/internal/integrations/reviewqueue"
@@ -38,6 +39,8 @@ type Options struct {
 	Loc       *time.Location
 	// LinearURL points Linear at another address, such as a fake in an e2e run. Blank is Linear.
 	LinearURL string
+	// GitHubURL points GitHub at another address, such as a fake in an e2e run. Blank is GitHub.
+	GitHubURL string
 	// Hosted makes this one user's App on a shared server. Nil is local mode.
 	Hosted *Hosted
 }
@@ -90,7 +93,7 @@ func Open(o Options) (*App, error) {
 
 	vault := secrets.Local(filepath.Dir(path))
 	clients := settings.Clients{Keys: settings.LocalKeysIn(vault)}
-	pulls := []integrations.Integration{gcal.New(nil), jira.New(nil), linear.NewAt(nil, o.LinearURL), forgejo.New(nil), reviewqueue.New(nil)}
+	pulls := []integrations.Integration{gcal.New(nil), jira.New(nil), linear.NewAt(nil, o.LinearURL), forgejo.New(nil), github.NewAt(nil, o.GitHubURL), reviewqueue.New(nil)}
 	loc := o.Loc
 	if o.Hosted != nil {
 		sealed := secrets.NewSealed(db, o.Hosted.SealKey)
@@ -98,7 +101,7 @@ func Open(o Options) (*App, error) {
 		// A streamed chat reply can outlast any overall timeout, so the model clients get none.
 		clients = settings.Clients{Keys: settings.SealedKeys(sealed), HTTP: outbound.Client(0)}
 		guarded := outbound.Client(30 * time.Second)
-		pulls = []integrations.Integration{gcal.New(guarded), jira.New(guarded), linear.NewAt(guarded, o.LinearURL), forgejo.New(guarded)}
+		pulls = []integrations.Integration{gcal.New(guarded), jira.New(guarded), linear.NewAt(guarded, o.LinearURL), forgejo.New(guarded), github.NewAt(guarded, o.GitHubURL)}
 		loc = SavedLoc(context.Background(), db)
 	}
 	svc := service.New(db, o.Now)
