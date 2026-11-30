@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameynakama/whatnow/internal/domain"
 	"github.com/jameynakama/whatnow/internal/integrations"
 )
 
@@ -23,6 +24,9 @@ const defaultEndpoint = "https://api.github.com/graphql"
 
 // A page holds at most 100 items, the most one request returns, and a pull reads at most three.
 const maxPages = 3
+
+// maxLookups is the most tickets one request asks about when following them.
+const maxLookups = 50
 
 // itemFields is what one item of the board shows: its fields, and the issue, pull request, or
 // draft it holds.
@@ -55,18 +59,23 @@ var (
 type GitHub struct {
 	client   *http.Client
 	endpoint string
+	// web is the host its tickets live on, such as github.com. Only links there are followed.
+	web string
 }
 
 // NewAt returns the integration at endpoint, blank for GitHub, or a fake in a test. A nil client
 // means one that gives up after 30 seconds.
 func NewAt(client *http.Client, endpoint string) *GitHub {
+	web := "github.com"
 	if endpoint == "" {
 		endpoint = defaultEndpoint
+	} else if u, err := url.Parse(endpoint); err == nil && u.Host != "" && u.Host != "api.github.com" {
+		web = u.Host
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &GitHub{client: client, endpoint: endpoint}
+	return &GitHub{client: client, endpoint: endpoint, web: web}
 }
 
 func (*GitHub) ID() string                { return "github" }
@@ -335,4 +344,114 @@ func (g *GitHub) post(ctx context.Context, token string, req request) ([]byte, e
 		return nil, errUnreachable
 	}
 	return body, nil
+}
+
+// ticketPath matches a ticket's link under its host: /me/whatnow/issues/26 or /me/workspace/pull/40.
+var ticketPath = regexp.MustCompile(`^/([^/]+)/([^/]+)/(issues|pull)/([0-9]+)$`)
+
+// lookup is one ticket to ask about.
+type lookup struct {
+	repo   string // owner/name
+	pull   bool
+	number int
+	key    string // owner/repo#number, which is the task's ref label
+}
+
+// States says which of refs are closed at GitHub: a closed issue, or a pull request that is closed
+// or merged. Only a link on the host this integration serves, whose label is its ticket's key, is
+// asked about, so a ticket another integration offered, or a link in passing, is left out. So is a
+// ticket GitHub can't find.
+func (g *GitHub) States(ctx context.Context, cfg integrations.Config, refs []domain.Ref) (map[string]bool, error) {
+	var lookups []lookup
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		l, ok := g.ticket(ref)
+		if !ok || seen[l.key] {
+			continue
+		}
+		seen[l.key] = true
+		lookups = append(lookups, l)
+	}
+	states := map[string]bool{}
+	for len(lookups) > 0 {
+		n := min(len(lookups), maxLookups)
+		if err := g.ask(ctx, cfg.Values["token"], lookups[:n], states); err != nil {
+			return nil, err
+		}
+		lookups = lookups[n:]
+	}
+	return states, nil
+}
+
+// ticket reads a task's link as one of this integration's tickets, such as me/whatnow#26 from
+// https://github.com/me/whatnow/issues/26. The label must be that key.
+func (g *GitHub) ticket(ref domain.Ref) (lookup, bool) {
+	u, err := url.Parse(ref.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host != g.web || u.RawQuery != "" || u.Fragment != "" {
+		return lookup{}, false
+	}
+	parts := ticketPath.FindStringSubmatch(u.Path)
+	if parts == nil {
+		return lookup{}, false
+	}
+	key := parts[1] + "/" + parts[2] + "#" + parts[4]
+	if ref.Label != key {
+		return lookup{}, false
+	}
+	number, _ := strconv.Atoi(parts[4])
+	return lookup{repo: parts[1] + "/" + parts[2], pull: parts[3] == "pull", number: number, key: key}, true
+}
+
+// ask looks up one batch of tickets, grouped by repository in one request, and adds what GitHub
+// says of each to states, by key.
+func (g *GitHub) ask(ctx context.Context, token string, lookups []lookup, states map[string]bool) error {
+	repos := map[string][]lookup{}
+	var order []string
+	for _, l := range lookups {
+		if _, ok := repos[l.repo]; !ok {
+			order = append(order, l.repo)
+		}
+		repos[l.repo] = append(repos[l.repo], l)
+	}
+	var query strings.Builder
+	query.WriteString("query{")
+	var asked []struct{ repo, ticket, key string }
+	for i, repo := range order {
+		owner, name, _ := strings.Cut(repo, "/")
+		fmt.Fprintf(&query, "r%d:repository(owner:%q,name:%q){", i, owner, name)
+		for _, l := range repos[repo] {
+			field := "issue"
+			if l.pull {
+				field = "pullRequest"
+			}
+			alias := fmt.Sprintf("t%d", len(asked))
+			fmt.Fprintf(&query, "%s:%s(number:%d){state}", alias, field, l.number)
+			asked = append(asked, struct{ repo, ticket, key string }{fmt.Sprintf("r%d", i), alias, l.key})
+		}
+		query.WriteString("}")
+	}
+	query.WriteString("}")
+	body, err := g.post(ctx, token, request{Query: query.String()})
+	if err != nil {
+		return err
+	}
+	var a struct {
+		Errors []graphErr `json:"errors"`
+		Data   map[string]map[string]struct {
+			State string `json:"state"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &a) != nil {
+		return errUnreadable
+	}
+	// A ticket GitHub can't find comes back null, with a NOT_FOUND: it's left out, not an error.
+	if err := graphqlErrs(a.Errors, nil); err != nil {
+		return err
+	}
+	for _, l := range asked {
+		if state := a.Data[l.repo][l.ticket].State; state != "" {
+			states[l.key] = state != "OPEN"
+		}
+	}
+	return nil
 }

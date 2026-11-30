@@ -5,6 +5,8 @@ package integrations
 import (
 	"context"
 	"time"
+
+	"github.com/jameynakama/whatnow/internal/domain"
 )
 
 type Integration interface {
@@ -20,6 +22,15 @@ type Integration interface {
 
 // Pushable is an integration the user's computer can send to, such as a Jira behind a VPN.
 type Pushable interface{ Pushable() }
+
+// Tracker is a ticket integration that follows the tickets it offered, so a task can be marked
+// done once its ticket closes at the source.
+type Tracker interface {
+	// States says, for each link it can place at the source, whether its ticket is closed now. A
+	// link it can't place is left out. Its error is in words fit for the user, and never holds a
+	// secret.
+	States(ctx context.Context, cfg Config, refs []domain.Ref) (map[string]bool, error)
+}
 
 // Pulls is what an integration brings in.
 type Pulls string

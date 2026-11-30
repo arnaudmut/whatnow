@@ -7,10 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jameynakama/whatnow/internal/domain"
 	"github.com/jameynakama/whatnow/internal/integrations"
 )
 
@@ -244,5 +247,169 @@ func TestProjectAtReadsTheAddressTheBrowserShows(t *testing.T) {
 		if got, ok := projectAt(address); !ok || got != want {
 			t.Errorf("projectAt(%q) = %+v, %v, want %+v", address, got, ok, want)
 		}
+	}
+}
+
+func TestStatesSaysWhichTicketsAreClosed(t *testing.T) {
+	asked := make(chan request, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("request body: %v", err)
+		}
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Error("missing or incorrect token authorization")
+		}
+		select {
+		case asked <- req:
+		default:
+			t.Error("made more than one request")
+		}
+		fmt.Fprint(w, `{"data":{"r0":{"t0":{"state":"CLOSED"},"t1":{"state":"OPEN"},"t2":null},"r1":{"t3":{"state":"MERGED"}}},"errors":[{"type":"NOT_FOUND","path":["r0","t2"],"message":"Could not resolve to an Issue with the number of 9."}]}`)
+	}))
+	defer srv.Close()
+	link := func(path string) string { return srv.URL + path }
+	refs := []domain.Ref{
+		{Label: "me/whatnow#26", URL: link("/me/whatnow/issues/26")},
+		{Label: "me/workspace#40", URL: link("/me/workspace/pull/40")},
+		{Label: "me/whatnow#27", URL: link("/me/whatnow/issues/27")},
+		{Label: "me/whatnow#9", URL: link("/me/whatnow/issues/9")},
+		{Label: "me/whatnow#26", URL: link("/me/whatnow/issues/26")},
+		// Another forge's ticket, another integration's ticket, and a link that isn't a ticket.
+		{Label: "acme/other#1", URL: "https://forge.example/acme/other/issues/1"},
+		{Label: "ENG-1", URL: "https://linear.app/acme/issue/ENG-1"},
+		{Label: "me/whatnow", URL: link("/me/whatnow")},
+	}
+
+	states, err := NewAt(nil, srv.URL).States(context.Background(), settings(t), refs)
+
+	if err != nil {
+		t.Fatalf("States: %v", err)
+	}
+	want := map[string]bool{"me/whatnow#26": true, "me/whatnow#27": false, "me/workspace#40": true}
+	if !reflect.DeepEqual(states, want) {
+		t.Errorf("states = %v, want %v", states, want)
+	}
+	wantQuery := `query{r0:repository(owner:"me",name:"whatnow"){t0:issue(number:26){state}t1:issue(number:27){state}t2:issue(number:9){state}}` +
+		`r1:repository(owner:"me",name:"workspace"){t3:pullRequest(number:40){state}}}`
+	if req := <-asked; req.Query != wantQuery || len(req.Variables) != 0 {
+		t.Errorf("request = %+v, want %s", req, wantQuery)
+	}
+}
+
+// settings is the integration's saved settings for a pull, or for following tickets.
+func settings(t *testing.T) integrations.Config {
+	t.Helper()
+	return integrations.Config{Values: map[string]string{"project": testProject, "token": testToken}}
+}
+
+func TestStatesExplainsWhatWentWrongWithoutTheToken(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"unauthorized", http.StatusUnauthorized, testToken, "GitHub rejected the token"},
+		{"forbidden", http.StatusForbidden, `{"message":"` + testToken + `"}`, "GitHub rejected the token"},
+		{"token without the scope", http.StatusOK, `{"errors":[{"type":"INSUFFICIENT_SCOPES","message":"` + testToken + `"}]}`, "GitHub rejected the token"},
+		{"server error", http.StatusBadGateway, testToken, "GitHub answered 502"},
+		{"non-JSON", http.StatusOK, "<html>" + testToken + "</html>", "couldn't read GitHub's answer"},
+		{"another GraphQL error", http.StatusOK, `{"errors":[{"type":"RATE_LIMITED","message":"Something went wrong while executing your query."}]}`, "Something went wrong while executing your query."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(c.status)
+				fmt.Fprint(w, c.body)
+			}))
+			defer srv.Close()
+			states, err := NewAt(nil, srv.URL).States(context.Background(), settings(t), []domain.Ref{followed(srv.URL, "me/whatnow#26", "/me/whatnow/issues/26")})
+			if err == nil || err.Error() != c.want || len(states) != 0 {
+				t.Errorf("states %v, err %v, want %q and nothing", states, err, c.want)
+			}
+			if strings.Contains(fmt.Sprint(err), testToken) {
+				t.Error("error contains the token")
+			}
+		})
+	}
+}
+
+// followed is one ref a task made of a ticket carries: the ticket's key, and its link at host.
+func followed(host, key, path string) domain.Ref {
+	return domain.Ref{Label: key, URL: host + path}
+}
+
+func TestStatesAsksNothingWhenNoLinkIsOneOfItsTickets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("asked GitHub about links that aren't its tickets")
+	}))
+	srv.Close()
+	refs := []domain.Ref{
+		{Label: "acme/other#1", URL: "https://github.com/acme/other/issues/1"},
+		{Label: "a link in passing", URL: "https://" + strings.TrimPrefix(srv.URL, "http://") + "/me/whatnow/issues/26"},
+		{},
+	}
+	states, err := NewAt(nil, srv.URL).States(context.Background(), settings(t), refs)
+	if err != nil || len(states) != 0 {
+		t.Errorf("states %v, err %v, want nothing", states, err)
+	}
+}
+
+func TestStatesFollowsOnlyLinksOnGitHub(t *testing.T) {
+	g := NewAt(nil, "")
+	for _, c := range []struct {
+		ref  domain.Ref
+		want bool
+	}{
+		{domain.Ref{Label: "me/whatnow#26", URL: "https://github.com/me/whatnow/issues/26"}, true},
+		{domain.Ref{Label: "me/workspace#40", URL: "https://github.com/me/workspace/pull/40"}, true},
+		{domain.Ref{Label: "me/whatnow#26", URL: "https://api.github.com/repos/me/whatnow/issues/26"}, false},
+		{domain.Ref{Label: "me/whatnow#26", URL: "https://forge.example/me/whatnow/issues/26"}, false},
+		{domain.Ref{Label: "#26", URL: "https://github.com/me/whatnow/issues/26"}, false},
+	} {
+		if _, ok := g.ticket(c.ref); ok != c.want {
+			t.Errorf("ticket(%+v) ok = %v, want %v", c.ref, !c.want, c.want)
+		}
+	}
+}
+
+func TestStatesAsksAboutManyTicketsInBatches(t *testing.T) {
+	requests := make(chan int, 3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("request body: %v", err)
+		}
+		// Answer every alias the request names, closed past number 55.
+		aliases := regexp.MustCompile(`(t\d+):(issue|pullRequest)\(number:(\d+)\)`).FindAllStringSubmatch(req.Query, -1)
+		requests <- len(aliases)
+		var body strings.Builder
+		body.WriteString(`{"data":{"r0":{`)
+		for i, a := range aliases {
+			if i > 0 {
+				body.WriteString(",")
+			}
+			state := "OPEN"
+			if n, _ := strconv.Atoi(a[3]); n > 55 {
+				state = "CLOSED"
+			}
+			fmt.Fprintf(&body, "%q:{%q:%q}", a[1], "state", state)
+		}
+		body.WriteString(`}}}`)
+		fmt.Fprint(w, body.String())
+	}))
+	defer srv.Close()
+	var refs []domain.Ref
+	for n := 1; n <= 60; n++ {
+		refs = append(refs, followed(srv.URL, "me/whatnow#"+strconv.Itoa(n), "/me/whatnow/issues/"+strconv.Itoa(n)))
+	}
+
+	states, err := NewAt(nil, srv.URL).States(context.Background(), settings(t), refs)
+
+	if err != nil || len(states) != 60 || !states["me/whatnow#56"] || states["me/whatnow#55"] {
+		t.Fatalf("states %d, err %v, want 60 with 56 closed and 55 open", len(states), err)
+	}
+	if a, b := <-requests, <-requests; a != maxLookups || b != 10 {
+		t.Errorf("asked about %d then %d tickets, want %d then 10", a, b, maxLookups)
 	}
 }

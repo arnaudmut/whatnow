@@ -352,6 +352,8 @@ func (r *Runner) config(ctx context.Context, in Integration, s saved) (Config, e
 type PullResult struct {
 	BatchID int64          `json:"batch_id"`
 	Sources []SourceResult `json:"sources"`
+	// Closed is how many open tasks this pull marked done because their tickets closed at the source.
+	Closed int `json:"closed,omitempty"`
 }
 
 type SourceResult struct {
@@ -395,7 +397,7 @@ func (r *Runner) Pull(ctx context.Context, id string) (PullResult, error) {
 		return PullResult{}, err
 	}
 	if s.Via == ViaComputer {
-		return r.offer(ctx, s, []Source{pushedSource(in, s)})
+		return r.offer(ctx, s, []Source{pushedSource(in, s)}, nil)
 	}
 	cfg, err := r.config(ctx, in, s)
 	if err != nil {
@@ -406,7 +408,7 @@ func (r *Runner) Pull(ctx context.Context, id string) (PullResult, error) {
 	to := from.AddDate(0, 0, 1)
 	sources := in.Pull(ctx, cfg, from, to)
 	if in.Pulls() == PullsTickets {
-		return r.offer(ctx, s, sources)
+		return r.offerTracked(ctx, in, cfg, s, sources)
 	}
 
 	skipped := map[string]bool{}
@@ -522,12 +524,130 @@ func (r *Runner) Unskip(ctx context.Context, id, key string) (View, error) {
 	return r.view(ctx, in)
 }
 
+// offerTracked follows the integration's tickets before offering what it pulled: an open task
+// whose ticket the source has closed is marked done, and a ticket the source has reopened is
+// offered again. When the source can't say, its sources carry the error and offer nothing.
+func (r *Runner) offerTracked(ctx context.Context, in Integration, cfg Config, s saved, sources []Source) (PullResult, error) {
+	st, err := r.settle(ctx, in, cfg, &s, sources)
+	if err != nil {
+		for i := range sources {
+			if sources[i].Err == nil {
+				sources[i].Err, sources[i].Tickets = err, nil
+			}
+		}
+	}
+	res, err := r.offer(ctx, s, sources, st.reopened)
+	if err != nil {
+		return PullResult{}, err
+	}
+	res.Closed, res.BatchID = st.closed, st.batch
+	return res, nil
+}
+
+// settled is what following a source's tickets changed on one pull.
+type settled struct {
+	batch  int64
+	closed int
+	// reopened holds the tickets the source closed before and has opened again.
+	reopened map[string]bool
+}
+
+// settle asks a Tracker which of the open tasks' tickets the source has closed, and marks those
+// tasks done, in one user batch it announces. A closed ticket that no done or dropped task holds
+// anymore is forgotten.
+func (r *Runner) settle(ctx context.Context, in Integration, cfg Config, s *saved, sources []Source) (settled, error) {
+	tr, ok := in.(Tracker)
+	if !ok {
+		return settled{}, nil
+	}
+	tasks, err := r.svc.ListTasks(ctx)
+	if err != nil {
+		return settled{}, err
+	}
+	var refs []domain.Ref
+	held := map[string]bool{}
+	for _, t := range tasks {
+		for _, ref := range t.Refs {
+			if t.Status == domain.StatusOpen {
+				refs = append(refs, ref)
+			} else {
+				held[ref.Label] = true
+			}
+		}
+	}
+	before := len(s.Closed)
+	s.Closed = slices.DeleteFunc(s.Closed, func(c closedTicket) bool { return !held[c.Key] })
+	changed := len(s.Closed) != before
+	for _, c := range s.Closed {
+		refs = append(refs, domain.Ref{Label: c.Key, URL: c.URL})
+	}
+	st := settled{reopened: map[string]bool{}}
+	if len(refs) == 0 {
+		return st, r.keep(ctx, in.ID(), *s, changed)
+	}
+	states, err := tr.States(ctx, cfg, refs)
+	if err != nil {
+		return settled{}, err
+	}
+	known := map[string]bool{}
+	for _, c := range s.Closed {
+		known[c.Key] = true
+	}
+	for _, t := range tasks {
+		if t.Status != domain.StatusOpen {
+			continue
+		}
+		for _, ref := range t.Refs {
+			if !states[ref.Label] {
+				continue
+			}
+			if st.batch == 0 {
+				if st.batch, err = r.svc.NewBatch(ctx, domain.ActorUser); err != nil {
+					return settled{}, err
+				}
+			}
+			if _, err := r.svc.SetTaskStatus(ctx, st.batch, t.ID, domain.StatusDone); err != nil {
+				return settled{}, err
+			}
+			st.closed++
+			if !known[ref.Label] {
+				s.Closed = append(s.Closed, closedTicket{Key: ref.Label, URL: ref.URL})
+				known[ref.Label], changed = true, true
+			}
+			break
+		}
+	}
+	for _, c := range s.Closed {
+		if closed, ok := states[c.Key]; ok && !closed {
+			st.reopened[c.Key] = true
+		}
+	}
+	if err := r.keep(ctx, in.ID(), *s, changed); err != nil {
+		return settled{}, err
+	}
+	if st.batch == 0 {
+		return st, nil
+	}
+	return st, r.publish(ctx, st.batch)
+}
+
+// keep saves the integration's settings when a pull changed them.
+func (r *Runner) keep(ctx context.Context, id string, s saved, changed bool) error {
+	if !changed {
+		return nil
+	}
+	return store(ctx, r.db, id, s)
+}
+
 // offer returns a ticket pull without saving it, leaving out tickets already on the list or
-// skipped.
-func (r *Runner) offer(ctx context.Context, s saved, sources []Source) (PullResult, error) {
+// skipped. A ticket in reopened is offered past the done task it closed.
+func (r *Runner) offer(ctx context.Context, s saved, sources []Source, reopened map[string]bool) (PullResult, error) {
 	have, err := r.listed(ctx, s)
 	if err != nil {
 		return PullResult{}, err
+	}
+	for key := range reopened {
+		delete(have.closed, strings.ToUpper(key))
 	}
 	res := PullResult{Sources: make([]SourceResult, len(sources))}
 	for i, src := range sources {
