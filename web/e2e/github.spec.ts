@@ -94,7 +94,7 @@ test('GitHub tickets are picked in the morning, and closing one marks its task d
 		closed.add(26);
 		await chip.click();
 		await expect(page.getByText('Marked 1 as done — its ticket is closed.')).toBeVisible();
-		const tasks = await (await request.get('/api/v1/tasks')).json();
+		const tasks: { title: string; status: string }[] = await (await request.get('/api/v1/tasks')).json();
 		expect(tasks.map((t) => [t.title, t.status])).toEqual([['whatnow#26 Pick issues', 'done']]);
 
 		// GitHub opens it again: it's offered past its done task.
