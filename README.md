@@ -27,7 +27,8 @@ For a feel of a whole day, from the morning brain dump to the wrap-up, read [dem
 - **Wrap up:** see what you got done, triage what's left, and leave a note for tomorrow.
 - **Integrations:** pull today's meetings from Google Calendar (by each calendar's secret iCal
   address, no OAuth), and pick tasks from Jira tickets (by your own JQL search), from Linear issues
-  (your active ones, or a view's), and from the PRs a running
+  (your active ones, or a view's), from the open issues and pull requests of a GitHub Project
+  (closing one marks its task done at the next pull), and from the PRs a running
   [Review Queue](https://github.com/oreillymedia-ai-transformation/review-queue) ranks for your
   review. Pulls happen only when you ask, from the morning brain dump or from settings. When hosted
   whatnow can't reach your Jira, because it's behind a VPN or on an intranet, set Jira to *From my
@@ -142,7 +143,7 @@ stay in sync. In the terminal, press `?` for the keys.
 ### The terminal UI
 
 The TUI is a companion meant to sit in a spare pane all day, not a full replacement. It does the
-morning ritual (including calendar, Jira, Linear, and Review Queue pulls), today's list, *what now?*, pace, undo, quick
+morning ritual (including calendar, Jira, Linear, GitHub, and Review Queue pulls), today's list, *what now?*, pace, undo, quick
 add, and chat. These are web-only:
 
 - first-run setup and all settings, including integrations and themes

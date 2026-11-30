@@ -100,12 +100,13 @@ func ticket(key string) integrations.Ticket {
 }
 
 type env struct {
-	runner *integrations.Runner
-	svc    *service.Service
-	hub    *stream.Hub
-	fake   *fake
-	board  *board
-	db     *sql.DB
+	runner  *integrations.Runner
+	svc     *service.Service
+	hub     *stream.Hub
+	fake    *fake
+	board   *board
+	tracker *tracker
+	db      *sql.DB
 }
 
 func newEnv(t *testing.T) env {
@@ -126,7 +127,9 @@ func newEnvWith(t *testing.T, vaultFor func(*sql.DB) secrets.Store) env {
 	hub := stream.NewHub()
 	f := &fake{feeds: map[string][]integrations.Event{}}
 	b := &board{}
-	return env{runner: integrations.NewRunner(db, svc, hub, loc, clock, vaultFor(db), f, b, &desk{}), svc: svc, hub: hub, fake: f, board: b, db: db}
+	tr := &tracker{asked: make(chan []domain.Ref, 8)}
+	runner := integrations.NewRunner(db, svc, hub, loc, clock, vaultFor(db), f, b, &desk{}, tr)
+	return env{runner: runner, svc: svc, hub: hub, fake: f, board: b, tracker: tr, db: db}
 }
 
 func at(hour int) time.Time { return time.Date(2026, 10, 5, hour, 0, 0, 0, loc) }
@@ -558,7 +561,7 @@ func TestViewsSayWhatEachIntegrationPulls(t *testing.T) {
 	for _, v := range views {
 		got[v.ID] = v.Pulls
 	}
-	if diff := cmp.Diff(map[string]integrations.Pulls{"fake": "events", "board": "tickets", "desk": "tickets"}, got); diff != "" {
+	if diff := cmp.Diff(map[string]integrations.Pulls{"fake": "events", "board": "tickets", "desk": "tickets", "tracker": "tickets"}, got); diff != "" {
 		t.Errorf("pulls (-want +got):\n%s", diff)
 	}
 }

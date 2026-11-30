@@ -202,8 +202,27 @@ func (m Model) jiraLines(w, room int) (lines []string, hint string) {
 			}
 		}
 	}
-	lines = append([]string{"Pick today's tickets", ""}, scrolled(body, cursor, room-2)...)
+	// A pull that finished tasks because their tickets closed says so above what it offers.
+	head := []string{"Pick today's tickets", ""}
+	for _, p := range t.pulled {
+		if p.result.Closed > 0 {
+			head = append(head, softStyle.Render(closedNote(p.result.Closed)), "")
+		}
+	}
+	lines = append(head, scrolled(body, cursor, room-len(head))...)
 	return lines, "space pick · x skip · r pull · enter add · tab skip"
+}
+
+// closedNote says how many tasks a pull marked done because their tickets closed at the source,
+// and nothing when it marked none.
+func closedNote(closed int) string {
+	switch closed {
+	case 0:
+		return ""
+	case 1:
+		return "Marked 1 as done — its ticket is closed."
+	}
+	return fmt.Sprintf("Marked %d as done — their tickets are closed.", closed)
 }
 
 // names reads as "Jira", "Jira and Review Queue", or "A, B and C".

@@ -19,12 +19,21 @@ type saved struct {
 	// Via is how the integration is reached; empty is ViaDirect.
 	Via    string  `json:"via,omitempty"`
 	Pushed *Pushed `json:"pushed,omitempty"`
+	// Closed holds the tickets the source closed, so whatnow marked their tasks done. Each is kept
+	// while a done or dropped task holds it, so a ticket the source reopens is offered again.
+	Closed []closedTicket `json:"closed,omitempty"`
 }
 
 // Skip is a series, or any pulled item, the user chose never to see. Title is only for showing.
 type Skip struct {
 	Key   string `json:"key"`
 	Title string `json:"title"`
+}
+
+// closedTicket is a ticket the source closed: its key, and the link to ask the source about it.
+type closedTicket struct {
+	Key string `json:"key"`
+	URL string `json:"url,omitempty"`
 }
 
 func load(ctx context.Context, db *sql.DB, id string) (saved, error) {

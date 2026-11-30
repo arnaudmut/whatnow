@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import { api, type PullResult, type Ticket } from '#lib/api.ts';
-	import { picked, sentLabel, withoutTicket } from '#lib/integrations.ts';
+	import { closedNote, picked, sentLabel, withoutTicket } from '#lib/integrations.ts';
 	import { toasts } from '#lib/toasts.svelte.ts';
 
 	interface Props {
@@ -46,6 +46,7 @@
 	{#if added}
 		<p class="muted">Added {added}.</p>
 	{:else}
+		{#if result.closed}<p class="muted">{closedNote(result.closed)}</p>{/if}
 		{#each result.sources as source, i (i)}
 			<section>
 				{#if source.error}

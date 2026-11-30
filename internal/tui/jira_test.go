@@ -167,3 +167,19 @@ func TestTheCalendarStepGoesOnToJira(t *testing.T) {
 		t.Errorf("step = %d, want Jira", m.morning.step)
 	}
 }
+
+func TestTheTicketStepSaysWhenAClosedTicketFinishedATask(t *testing.T) {
+	f := newFixture(t)
+	f.jira(t, false)
+	m := f.jiraAt(t)
+	m.morning.tickets.pulled[0].result.Closed = 2
+
+	lines, _ := m.jiraLines(80, 20)
+
+	if want := "Marked 2 as done — their tickets are closed."; lines[2] != want {
+		t.Errorf("line 2 = %q, want %q", lines[2], want)
+	}
+	if len(lines) < 6 || !strings.HasPrefix(lines[4], "Jira · 2 tickets") {
+		t.Errorf("the tickets should follow the note:\n%s", strings.Join(lines, "\n"))
+	}
+}
