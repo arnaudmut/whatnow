@@ -300,6 +300,8 @@ export interface PullSource {
 export interface PullResult {
 	batch_id: number;
 	sources: PullSource[];
+	/** How many open tasks this pull marked done because their tickets closed at the source. */
+	closed?: number;
 }
 
 export class ApiError extends Error {

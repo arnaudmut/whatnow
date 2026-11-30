@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Field, Integration, PullResult } from './api';
-import { formFrom, isOn, missing, newRow, picked, sentLabel, withoutEvent, withoutTicket } from './integrations';
+import { closedNote, formFrom, isOn, missing, newRow, picked, sentLabel, withoutEvent, withoutTicket } from './integrations';
 
 const calendars: Field = {
 	key: 'calendars',
@@ -115,5 +115,16 @@ describe('sentLabel', () => {
 		['a send just before midnight', new Date(2026, 9, 22, 23, 59), new Date(2026, 9, 23, 0, 1), 'Oct 22, 11:59pm']
 	])('Should label %s', (_, sent, now, want) => {
 		expect(sentLabel(sent.toISOString(), now)).toBe(want);
+	});
+});
+
+describe('closedNote', () => {
+	it('Should say how many tasks a pull marked done because their tickets closed', () => {
+		expect(closedNote(1)).toBe('Marked 1 as done — its ticket is closed.');
+		expect(closedNote(2)).toBe('Marked 2 as done — their tickets are closed.');
+	});
+
+	it('Should say nothing when a pull marked none done', () => {
+		expect(closedNote(0)).toBe('');
 	});
 });

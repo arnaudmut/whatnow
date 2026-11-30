@@ -63,6 +63,12 @@ export function withoutTicket(result: PullResult, key: string): PullResult {
 	};
 }
 
+/** What a pull says when tickets closing at the source finished their tasks. Nothing when none did. */
+export function closedNote(closed: number): string {
+	if (closed === 0) return '';
+	return closed === 1 ? 'Marked 1 as done — its ticket is closed.' : `Marked ${closed} as done — their tickets are closed.`;
+}
+
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** When the user's computer sent its tickets: "today 8:02am", or "Oct 21, 8:02am" on another day. */
